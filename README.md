@@ -196,7 +196,8 @@ layout; an optional pass stays off until its key is set.
 | `refs.files` | `["*.md", "*.go"]` | git pathspecs the refs pass reads |
 | `refs.top_dirs` | off | a cited token is a repo path only if it opens with one of these; empty checks make targets and flags only |
 | `refs.makefile` | `Makefile` | where `make <target>` tokens are checked |
-| `refs.flags.binary`, `refs.flags.source` | off | a backticked `<binary> -flag` token is checked against the flags that directory's non-test Go sources define |
+| `refs.flags.binary`, `refs.flags.source`, `refs.flags.sources` | off | a backticked `<binary> -flag` token is checked against the flags the non-test Go sources of those directories define (`source` is one directory, `sources` a list; both may be set); `-h` and `-help` always pass |
+| `refs.flags.patterns` | `[]` | regular expressions for flags not declared through the standard `flag` package (a table of rows, say); each names the flag in its first capture group |
 | `refs.whitelist` | `{}` | token → reason, for tokens that look like paths but are not; a whitelisted path that now exists is reported |
 | `scope.roots` | off | source roots whose changed files need an owner in the plan's headers |
 | `scope.skip` | `["**/CLAUDE.md"]` | files judged by what they mirror, not by their owner |

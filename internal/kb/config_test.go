@@ -41,6 +41,13 @@ func TestLoadConfig_RequiresEveryTypeDirAndNonEmptyTagsAndRoles(t *testing.T) {
 	require.EqualError(t, err, "kb.yaml: roles must list at least one role")
 }
 
+func TestLoadConfig_RejectsAFlagPatternThatCannotNameAFlag(t *testing.T) {
+	_, err := configFrom(t, fixtureConfig+"  flags:\n    binary: svc\n    source: cmd/svc\n    patterns: ['name: \"[a-z]+\"']\n")
+	require.ErrorContains(t, err, "has no capture group naming the flag")
+	_, err = configFrom(t, fixtureConfig+"  flags:\n    binary: svc\n    source: cmd/svc\n    patterns: ['name: (']\n")
+	require.ErrorContains(t, err, "refs.flags.patterns")
+}
+
 func TestLoadConfig_DefaultsAbsentKeysAndKeepsExplicitValues(t *testing.T) {
 	cfg, err := configFrom(t, fixtureConfig)
 	require.NoError(t, err)

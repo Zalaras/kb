@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -126,11 +127,43 @@ type RefsConfig struct {
 }
 
 // FlagsConfig names the binary whose flags a backticked `binary -flag` token is checked
-// against and the directory its non-test Go sources define them in. An empty binary turns
-// the check off.
+// against and the directories whose non-test Go sources define them: Source, Sources, or
+// both. Standard-library `flag` definitions are always recognised; Patterns adds regular
+// expressions for flags declared another way (a table of rows, say), each naming the flag
+// in its first capture group. An empty binary turns the check off.
 type FlagsConfig struct {
-	Binary string `yaml:"binary"`
-	Source string `yaml:"source"`
+	Binary   string   `yaml:"binary"`
+	Source   string   `yaml:"source"`
+	Sources  []string `yaml:"sources"`
+	Patterns []string `yaml:"patterns"`
+}
+
+// dirs lists every directory flags are read from, Source first, without repeats.
+func (f FlagsConfig) dirs() []string {
+	var out []string
+	for _, d := range append([]string{f.Source}, f.Sources...) {
+		d = strings.TrimSuffix(d, "/")
+		if d != "" && !contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// definitions compiles Patterns; each must carry the capture group that names the flag.
+func (f FlagsConfig) definitions() ([]*regexp.Regexp, error) {
+	var out []*regexp.Regexp
+	for _, p := range f.Patterns {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return nil, fmt.Errorf("refs.flags.patterns: %q: %w", p, err)
+		}
+		if re.NumSubexp() < 1 {
+			return nil, fmt.Errorf("refs.flags.patterns: %q has no capture group naming the flag", p)
+		}
+		out = append(out, re)
+	}
+	return out, nil
 }
 
 // ScopeConfig shapes kb scope: the source roots whose changed files need an owner in the
@@ -243,6 +276,9 @@ func (c *Config) validate() error {
 	}
 	if len(c.Roles) == 0 {
 		return errors.New("roles must list at least one role")
+	}
+	if _, err := c.Refs.Flags.definitions(); err != nil {
+		return err
 	}
 	return nil
 }

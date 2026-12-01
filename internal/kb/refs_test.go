@@ -141,3 +141,31 @@ func TestRefs_WithNoTopDirsChecksMakeTargetsAndFlagsOnly(t *testing.T) {
 		"docs/notes.md:4  svc -nope  missing (flag)",
 	}, lines, "no token is judged a repo path when refs.top_dirs is empty")
 }
+
+func TestRefs_FlagsAreReadFromEverySourceAndByConfiguredPatterns(t *testing.T) {
+	root := refsRoot(t)
+	mustWriteFile(t, root, ConfigPath, fixtureConfigCore+fixturePackConfig+
+		"refs:\n  files: [\"*.md\"]\n  flags:\n    binary: svc\n    source: cmd/svc\n    sources: [internal/cli, cmd/svc/]\n"+
+		"    patterns: ['\\{name: \"([a-z][a-z0-9-]*)\", kind:']\n")
+	mustWriteFile(t, root, "internal/cli/table.go", "package cli\n\nvar flags = []spec{\n\t{name: \"model\", kind: kindString},\n\t{name: \"new-group\", kind: kindString},\n}\n")
+	mustWriteFile(t, root, "internal/cli/table_test.go", "package cli\n\nvar testFlags = []spec{{name: \"only-in-tests\", kind: kindString}}\n")
+	mustWriteFile(t, root, "docs/flags.md", strings.Join([]string{
+		"`svc launch . -model opus -new-group work -addr :1`", // 1: a table flag from the second source beside a stdlib one
+		"`svc launch -h` and `svc --help`",                    // 2: the flag package answers these undeclared
+		"`svc launch -only-in-tests`",                         // 3: test files define nothing
+		"`svc launch -mode plan`",                             // 4: declared nowhere
+		"",
+	}, "\n"))
+	gitFx(t, root, "add", ".")
+	ix, _ := loadFixture(t, root)
+	res, err := Refs(ix, RefsOptions{Files: []string{"docs/flags.md"}})
+	require.NoError(t, err)
+	var lines []string
+	for _, h := range res.Hits {
+		lines = append(lines, h.String())
+	}
+	assert.ElementsMatch(t, []string{
+		"docs/flags.md:3  svc -only-in-tests  missing (flag)",
+		"docs/flags.md:4  svc -mode  missing (flag)",
+	}, lines)
+}

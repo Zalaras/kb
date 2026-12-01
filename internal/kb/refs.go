@@ -143,13 +143,26 @@ func newRefScanner(ix *Index) (*refScanner, error) {
 	return s, nil
 }
 
-// loadFlags reads every flag the config's binary defines in its non-test Go sources.
+// loadFlags reads every flag the config's binary defines in the non-test Go sources of its
+// flag directories: standard-library definitions, plus whatever the config's patterns match.
+// `-h` and `-help` are always known, since the flag package answers them undeclared.
 func (s *refScanner) loadFlags() error {
 	s.flags = map[string]bool{}
-	if s.cfg.Refs.Flags.Binary == "" || s.cfg.Refs.Flags.Source == "" {
+	dirs := s.cfg.Refs.Flags.dirs()
+	if s.cfg.Refs.Flags.Binary == "" || len(dirs) == 0 {
 		return nil
 	}
-	files, err := gitx.Lines(s.root, "ls-files", "--", strings.TrimSuffix(s.cfg.Refs.Flags.Source, "/")+"/*.go")
+	extra, err := s.cfg.Refs.Flags.definitions()
+	if err != nil {
+		return err
+	}
+	defs := append([]*regexp.Regexp{flagDefRE}, extra...)
+	s.flags["h"], s.flags["help"] = true, true
+	specs := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		specs = append(specs, d+"/*.go")
+	}
+	files, err := gitx.Lines(s.root, append([]string{"ls-files", "--"}, specs...)...)
 	if err != nil {
 		return err
 	}
@@ -161,8 +174,10 @@ func (s *refScanner) loadFlags() error {
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", f, err)
 		}
-		for _, m := range flagDefRE.FindAllStringSubmatch(string(data), -1) {
-			s.flags[m[1]] = true
+		for _, re := range defs {
+			for _, m := range re.FindAllStringSubmatch(string(data), -1) {
+				s.flags[m[1]] = true
+			}
 		}
 	}
 	return nil
