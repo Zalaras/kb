@@ -144,7 +144,7 @@ as hand-edited; one whose sources moved on is reported as stale.
 |---|---|---|
 | `kb check` | every invariant, plus the refs pass over every tracked file | 1 listing each finding |
 | `kb gen` | regenerate; writes only changed files; refuses while sources have findings | 1 |
-| `kb pack --plan NAME --role ROLE [--features a,b] [--touches c,d]` | one context bundle: rules, design docs, the plan's feature specs and contracts, diagrams, decisions, facts, lessons, runbooks, scoped per role; reports its word count | 0 (warns over `budgets.pack_words`) |
+| `kb pack --plan NAME --role ROLE [--features a,b] [--touches c,d] [--out FILE [--inline section,...]]` | one context bundle: rules, design docs, the plan's feature specs and contracts, diagrams, decisions, facts, lessons, runbooks, scoped per role; reports its word count. With `--out` the bundle goes to FILE and stdout carries the summary, the line range of each section in FILE and the `--inline` sections in full, for a reader whose tool results are capped | 0 (warns over `budgets.pack_words`) |
 | `kb for PATH` / `kb why PATH` | the features and records covering a path / the decisions and facts explaining it | 0 |
 | `kb show ID` / `kb cite ID` | one record rendered / its citation token and path | 1 if unknown |
 | `kb find WORD...` | records whose text carries every word | 0 |

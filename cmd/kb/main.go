@@ -177,6 +177,19 @@ func flagValue(args []string, name string) (string, error) {
 	return "", nil
 }
 
+// flagValues reads each named flag from args, failing on the first one given without a value.
+func flagValues(args []string, names ...string) (map[string]string, error) {
+	out := make(map[string]string, len(names))
+	for _, name := range names {
+		v, err := flagValue(args, name)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = v
+	}
+	return out, nil
+}
+
 func cmdGen(ix *kb.Index, findings []kb.Finding, stdout io.Writer) error {
 	outs, fragFindings, err := kb.Outputs(ix)
 	if err != nil {
@@ -218,25 +231,17 @@ func cmdCheck(ix *kb.Index, loadFindings []kb.Finding, stdout io.Writer) error {
 }
 
 func cmdPack(ix *kb.Index, args []string, stdout io.Writer) error {
-	const packUsage = "usage: kb pack --plan NAME --role ROLE [--features a,b] [--touches c,d]"
-	plan, err := flagValue(args, "--plan")
+	const packUsage = "usage: kb pack --plan NAME --role ROLE [--features a,b] [--touches c,d] [--out FILE [--inline section,...]]"
+	f, err := flagValues(args, "--plan", "--role", "--features", "--touches", "--out", "--inline")
 	if err != nil {
 		return err
 	}
-	role, err := flagValue(args, "--role")
-	if err != nil {
-		return err
-	}
-	features, err := flagValue(args, "--features")
-	if err != nil {
-		return err
-	}
-	touches, err := flagValue(args, "--touches")
-	if err != nil {
-		return err
-	}
+	plan, role, features, touches, outPath, inline := f["--plan"], f["--role"], f["--features"], f["--touches"], f["--out"], f["--inline"]
 	if plan == "" || role == "" {
 		return fmt.Errorf("%s", packUsage)
+	}
+	if inline != "" && outPath == "" {
+		return fmt.Errorf("--inline needs --out: without a file the whole pack is already on stdout")
 	}
 	planRel := ix.Config.PlanPath(plan)
 	planPath := filepath.Join(ix.Root, filepath.FromSlash(planRel))
@@ -258,6 +263,10 @@ func cmdPack(ix *kb.Index, args []string, stdout io.Writer) error {
 		}
 	}
 	opts.Touches = append(opts.Touches, splitFlagList(touches)...)
+	if outPath != "" {
+		_, err = kb.PackToFile(ix, opts, outPath, splitFlagList(inline), stdout)
+		return err
+	}
 	_, err = kb.Pack(ix, opts, stdout)
 	return err
 }

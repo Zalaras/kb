@@ -129,7 +129,7 @@ func TestRun_PackRequiresPlanAndRoleAndRejectsAnUnknownRole(t *testing.T) {
 	root := newRepo(t)
 	t.Chdir(root)
 	var buf bytes.Buffer
-	const usage = "usage: kb pack --plan NAME --role ROLE [--features a,b] [--touches c,d]"
+	const usage = "usage: kb pack --plan NAME --role ROLE [--features a,b] [--touches c,d] [--out FILE [--inline section,...]]"
 	require.EqualError(t, run([]string{"pack"}, &buf), usage)
 	require.EqualError(t, run([]string{"pack", "--plan", "p"}, &buf), usage)
 	require.EqualError(t, run([]string{"pack", "--plan"}, &buf), "--plan needs a value")
@@ -151,6 +151,27 @@ func TestRun_PackRequiresPlanAndRoleAndRejectsAnUnknownRole(t *testing.T) {
 	require.NoError(t, run([]string{"pack", "--plan", "p", "--role", "impl"}, &buf))
 	assert.Contains(t, buf.String(), "# Feature: catalog")
 	assert.Contains(t, buf.String(), "## decision pin-order — Keep order.")
+}
+
+func TestRun_PackOutWritesTheFileAndKeepsStdoutToTheIndexAndTheInlinedSections(t *testing.T) {
+	root := newRepo(t)
+	t.Chdir(root)
+	var whole, buf bytes.Buffer
+	require.NoError(t, run([]string{"pack", "--plan", "p", "--role", "impl"}, &whole))
+	out := filepath.Join(t.TempDir(), "impl.md")
+	require.NoError(t, run([]string{"pack", "--plan", "p", "--role", "impl", "--out", out, "--inline=decisions"}, &buf))
+	file, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, whole.String(), string(file))
+	assert.Contains(t, buf.String(), "kb: pack written to "+out+" (")
+	assert.Regexp(t, `(?m)^kb: lines — .*decisions \d+-\d+`, buf.String())
+	assert.Contains(t, buf.String(), "## decision pin-order — Keep order.")
+	assert.NotContains(t, buf.String(), "# Feature: catalog", "a section not inlined stays in the file")
+
+	require.EqualError(t, run([]string{"pack", "--plan", "p", "--role", "impl", "--inline", "decisions"}, &buf),
+		"--inline needs --out: without a file the whole pack is already on stdout")
+	require.EqualError(t, run([]string{"pack", "--plan", "p", "--role", "impl", "--out", out, "--inline", "nope"}, &buf),
+		`unknown section "nope" (want one of: rules, design, features, touched, diagrams, decisions, proposed, facts, lessons, runbooks)`)
 }
 
 func TestRun_FencesChecksArbitraryFilesWithoutAnIndex(t *testing.T) {

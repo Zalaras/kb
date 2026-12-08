@@ -3,6 +3,7 @@ package kb
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -84,6 +85,52 @@ func TestPack_OpensWithTheWordCountThenEmitsSectionsInTheFixedOrder(t *testing.T
 
 	assert.NotContains(t, out, "# Decisions (proposed for this plan)", "only review and planner see proposals")
 	assert.NotContains(t, out, "kb:generated", "the contract header line is stripped")
+}
+
+func TestPackToFile_WritesThePackWholeAndPrintsWhereEachSectionSits(t *testing.T) {
+	_, ix := packFixture(t)
+	whole, n := runPack(t, ix, "impl", "catalog")
+	path := filepath.Join(t.TempDir(), "packs", "impl.md")
+	var buf bytes.Buffer
+	got, err := PackToFile(ix, PackOptions{Plan: "this-plan", Role: "impl", Features: []string{"catalog"}}, path, []string{"lessons"}, &buf)
+	require.NoError(t, err)
+	assert.Equal(t, n, got)
+	file, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, whole, string(file), "the file is the pack stdout would have carried, byte for byte")
+
+	out := buf.String()
+	head, _, ok := strings.Cut(whole, "\n# Rules\n")
+	require.True(t, ok, whole)
+	require.True(t, strings.HasPrefix(out, head+"kb: pack written to "), "the marker and the summary open stdout: %s", out)
+	lines := strings.Split(strings.TrimRight(whole, "\n"), "\n")
+	assert.Contains(t, out, fmt.Sprintf("\nkb: pack written to %s (%d lines)\n", path, len(lines)))
+
+	row := regexp.MustCompile(`(?m)^kb: lines — (.+)$`).FindStringSubmatch(out)
+	require.NotNil(t, row, out)
+	ranges := map[string][2]int{}
+	var labels []string
+	for _, r := range strings.Split(row[1], " · ") {
+		var label string
+		var first, last int
+		_, err = fmt.Sscanf(r, "%s %d-%d", &label, &first, &last)
+		require.NoError(t, err, r)
+		ranges[label] = [2]int{first, last}
+		labels = append(labels, label)
+	}
+	assert.Equal(t, []string{"rules", "features", "diagrams", "decisions", "facts", "lessons", "runbooks"}, labels, "a section with no text has no range")
+	for label, heading := range map[string]string{"rules": "# Rules", "features": "# Feature: catalog", "diagrams": "# Diagrams", "decisions": "# Decisions", "facts": "# Facts", "lessons": "# Lessons", "runbooks": "# Runbooks"} {
+		assert.Equal(t, heading, lines[ranges[label][0]-1], "%s starts on its heading", label)
+	}
+	assert.Equal(t, len(lines), ranges["runbooks"][1], "the last section ends on the last line")
+	assert.Equal(t, ranges["lessons"][0]-2, ranges["facts"][1], "one blank line parts two sections")
+
+	lessons := strings.Join(lines[ranges["lessons"][0]-1:ranges["lessons"][1]], "\n") + "\n"
+	assert.True(t, strings.HasSuffix(out, "\n\n"+lessons), "the inlined section closes stdout, as the file has it: %s", out)
+	assert.NotContains(t, out, "# Runbooks", "nothing else is printed in full")
+
+	_, err = PackToFile(ix, PackOptions{Plan: "this-plan", Role: "impl", Features: []string{"catalog"}}, path, []string{"lesson"}, &buf)
+	require.EqualError(t, err, `unknown section "lesson" (want one of: rules, design, features, touched, diagrams, decisions, proposed, facts, lessons, runbooks)`)
 }
 
 func TestPack_BreakdownRowsAndTheMarkerSumToTheReportedTotal(t *testing.T) {

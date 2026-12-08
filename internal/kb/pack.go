@@ -65,10 +65,20 @@ type PackOptions struct {
 	Touches  []string
 }
 
-// section is one row of a pack's word breakdown, in the order the sections are written.
+// section is one row of a pack's word breakdown, in the order the sections are written, with
+// the byte range of its text in the body.
 type section struct {
-	label string
-	words int
+	label      string
+	words      int
+	start, end int
+}
+
+// builtPack is a pack before it is written anywhere: the provenance marker, the summary block
+// and the body the sections index into.
+type builtPack struct {
+	marker, summary, body string
+	sections              []section
+	words                 int
 }
 
 // Pack writes the role's context bundle for a plan in a fixed order and
@@ -76,13 +86,82 @@ type section struct {
 // The count and that warning open the pack, straight after the provenance marker, so the
 // reader meets the cost before the payload and not several hundred KB after it.
 func Pack(ix *Index, opts PackOptions, w io.Writer) (int, error) {
+	p, err := buildPack(ix, opts)
+	if err != nil {
+		return 0, err
+	}
+	_, err = io.WriteString(w, p.marker+p.summary+p.body)
+	return p.words, err
+}
+
+// PackToFile writes the pack to path and, to w, what a reader needs to open it in parts: the
+// marker and summary, the file's line count, and the line range of every section that has
+// text. The sections named in inline follow in full, in pack order. A pack is often larger
+// than one tool result may carry, so the file holds all of it and stdout stays small.
+func PackToFile(ix *Index, opts PackOptions, path string, inline []string, w io.Writer) (int, error) {
+	p, err := buildPack(ix, opts)
+	if err != nil {
+		return 0, err
+	}
+	labels := make([]string, 0, len(p.sections))
+	for _, s := range p.sections {
+		labels = append(labels, s.label)
+	}
+	for _, name := range inline {
+		if !contains(labels, name) {
+			return 0, fmt.Errorf("unknown section %q (want one of: %s)", name, strings.Join(labels, ", "))
+		}
+	}
+	head := p.marker + p.summary
+	full := head + p.body
+	if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return 0, fmt.Errorf("creating the directory of %s: %w", path, err)
+	}
+	if err = os.WriteFile(path, []byte(full), 0o644); err != nil {
+		return 0, fmt.Errorf("writing %s: %w", path, err)
+	}
+	var out strings.Builder
+	out.WriteString(head)
+	fmt.Fprintf(&out, "kb: pack written to %s (%d lines)\n", path, lineCount(full))
+	var rows []string
+	var inlined strings.Builder
+	for _, s := range p.sections {
+		text := strings.TrimLeft(p.body[s.start:s.end], "\n")
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		first := 1 + strings.Count(full[:len(head)+s.end-len(text)], "\n")
+		last := first + strings.Count(strings.TrimRight(text, "\n"), "\n")
+		rows = append(rows, fmt.Sprintf("%s %d-%d", s.label, first, last))
+		if contains(inline, s.label) {
+			inlined.WriteString("\n" + strings.TrimRight(text, "\n") + "\n")
+		}
+	}
+	fmt.Fprintf(&out, "kb: lines — %s\n", strings.Join(rows, " · "))
+	out.WriteString(inlined.String())
+	_, err = io.WriteString(w, out.String())
+	return p.words, err
+}
+
+// lineCount is the number of lines a reader of s sees: a last line with no newline counts.
+func lineCount(s string) int {
+	n := strings.Count(s, "\n")
+	if s != "" && !strings.HasSuffix(s, "\n") {
+		n++
+	}
+	return n
+}
+
+// buildPack assembles the pack: the marker, the body section by section, then the summary
+// that reports on it.
+func buildPack(ix *Index, opts PackOptions) (*builtPack, error) {
 	cfg := ix.Config
 	if !contains(cfg.Roles, opts.Role) {
-		return 0, fmt.Errorf("unknown role %q (want one of: %s)", opts.Role, strings.Join(cfg.Roles, ", "))
+		return nil, fmt.Errorf("unknown role %q (want one of: %s)", opts.Role, strings.Join(cfg.Roles, ", "))
 	}
 	for _, name := range append(append([]string{}, opts.Features...), opts.Touches...) {
 		if ix.Feature(name) == nil {
-			return 0, fmt.Errorf("feature %q has no %s/%s/spec.md", name, cfg.SpecDir(), name)
+			return nil, fmt.Errorf("feature %q has no %s/%s/spec.md", name, cfg.SpecDir(), name)
 		}
 	}
 	// A feature in both headers is a Features one; a role that reads touched features in full
@@ -110,16 +189,16 @@ func Pack(ix *Index, opts PackOptions, w io.Writer) (int, error) {
 	var sections []section
 	prev := 0
 	record := func(label string) {
-		sections = append(sections, section{label, len(strings.Fields(b.String()[prev:]))})
+		sections = append(sections, section{label: label, words: len(strings.Fields(b.String()[prev:])), start: prev, end: b.Len()})
 		prev = b.Len()
 	}
 
 	if err := writeRules(&b, ix, opts); err != nil {
-		return 0, err
+		return nil, err
 	}
 	record("rules")
 	if err := writeDesignDocs(&b, ix, opts); err != nil {
-		return 0, err
+		return nil, err
 	}
 	record("design")
 	writeFeatureSections(&b, ix, opts)
@@ -140,8 +219,7 @@ func Pack(ix *Index, opts PackOptions, w io.Writer) (int, error) {
 	record("runbooks")
 
 	words := len(strings.Fields(marker)) + len(strings.Fields(b.String()))
-	_, err := io.WriteString(w, marker+packSummary(words, cfg.Budgets.PackWords, sections)+b.String())
-	return words, err
+	return &builtPack{marker: marker, summary: packSummary(words, cfg.Budgets.PackWords, sections), body: b.String(), sections: sections, words: words}, nil
 }
 
 // packSummary renders the block that opens a pack. Its first line is the one the agent
